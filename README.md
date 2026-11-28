@@ -26,6 +26,9 @@ Check out [Deye-BLE](https://github.com/mahipat99/Deye-BLE/) for the local Bluet
 
 ## Installation (HACS)
 
+[![Open your Home Assistant instance and show the HACS repository dialog](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=mahipat99&repository=ha-deyecloud-bridge&category=integration)
+
+
 1. In HACS, open **Integrations**.
 2. Open the three-dot menu and select **Custom repositories**.
 3. Add `https://github.com/mahipat99/ha-deyecloud-bridge` and select **Integration**.
