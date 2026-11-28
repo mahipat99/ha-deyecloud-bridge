@@ -21,9 +21,9 @@ CONF_SERVER = "server"
 SERVERS: dict[str, str] = {
     "Europe":   "https://eu1-developer.deyecloud.com/v1.0",
     "Americas": "https://us1-developer.deyecloud.com/v1.0",
-    "Asia Pacific": "https://apc1-developer.deyecloud.com/v1.0",
+    "India":    "https://india-developer.deyecloud.com/v1.0",
 }
-DEFAULT_SERVER = "Europe"
+DEFAULT_SERVER = "India"
 
 DAYS = ["SUNDAY", "MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY"]
 

@@ -19,6 +19,9 @@ async def async_setup_entry(
     hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback
 ) -> None:
     coordinator: DeyeCoordinator = hass.data[DOMAIN][entry.entry_id]
+    raw = (coordinator.data or {}).get("raw_data", {})
+    if not any(key in raw for key in ("SOC", "BatteryPower", "BatteryVoltage")):
+        return
     async_add_entities([
         DeyeChargeWindowTime(coordinator, entry, "start"),
         DeyeChargeWindowTime(coordinator, entry, "end"),

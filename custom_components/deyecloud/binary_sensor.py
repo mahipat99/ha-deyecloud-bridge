@@ -5,22 +5,39 @@ from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .const import DOMAIN, CONF_DEVICE_SN
+from .const import (
+    DOMAIN, CONF_DEVICE_SN, CONF_REFRESH_INTERVAL, DEFAULT_REFRESH_INTERVAL,
+)
 from .coordinator import DeyeCoordinator
-
-_GRID_VOLTAGE_THRESHOLD = 100.0   # V — below this on all phases = grid absent
-_GRID_FREQUENCY_MIN     = 45.0    # Hz
-_GRID_FREQUENCY_MAX     = 55.0    # Hz
 
 
 async def async_setup_entry(
     hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback
 ) -> None:
     coordinator: DeyeCoordinator = hass.data[DOMAIN][entry.entry_id]
-    async_add_entities([DeyeGridConnectedSensor(coordinator, entry)])
+    device_info = DeviceInfo(
+        identifiers={(DOMAIN, entry.data[CONF_DEVICE_SN])},
+        name="Deye Inverter", manufacturer="Deye",
+        model=entry.data.get(CONF_DEVICE_SN, ""),
+    )
+    # Remove the retired Telemetry Stale entity from older installations.
+    from homeassistant.helpers import entity_registry as er
+    registry = er.async_get(hass)
+    stale_entity_id = registry.async_get_entity_id(
+        "binary_sensor", DOMAIN, f"{entry.data[CONF_DEVICE_SN]}_telemetry_stale"
+    )
+    if stale_entity_id:
+        registry.async_remove(stale_entity_id)
+
+    entities = []
+    if "GridStatus" in (coordinator.data or {}).get("raw_data", {}):
+        entities.append(DeyeGridConnectedSensor(coordinator, entry))
+    async_add_entities(entities)
 
 
 class DeyeGridConnectedSensor(CoordinatorEntity, BinarySensorEntity):
+    """Whether the inverter reports that the grid is connected."""
+
     _attr_has_entity_name = True
     _attr_name = "Grid Connected"
     _attr_device_class = BinarySensorDeviceClass.CONNECTIVITY
@@ -31,20 +48,21 @@ class DeyeGridConnectedSensor(CoordinatorEntity, BinarySensorEntity):
         self._attr_unique_id = f"{entry.data[CONF_DEVICE_SN]}_grid_connected"
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, entry.data[CONF_DEVICE_SN])},
-            name="Deye Inverter",
-            manufacturer="Deye",
+            name="Deye Inverter", manufacturer="Deye",
             model=entry.data.get(CONF_DEVICE_SN, ""),
         )
 
     @property
     def is_on(self) -> bool | None:
-        data = self.coordinator.data
-        if data is None:
+        raw = (self.coordinator.data or {}).get("raw_data", {})
+        status = raw.get("GridStatus")
+        if status is None:
             return None
-        l1 = data.get("grid_voltage_l1", 0.0)
-        l2 = data.get("grid_voltage_l2", 0.0)
-        l3 = data.get("grid_voltage_l3", 0.0)
-        freq = data.get("grid_frequency", 0.0)
-        voltage_ok = max(l1, l2, l3) > _GRID_VOLTAGE_THRESHOLD
-        frequency_ok = _GRID_FREQUENCY_MIN <= freq <= _GRID_FREQUENCY_MAX
-        return voltage_ok and frequency_ok
+        normalized = str(status).strip().lower()
+        if normalized in {"grid connected", "connected", "on", "1", "true"}:
+            return True
+        if normalized in {"grid disconnected", "disconnected", "off", "0", "false"}:
+            return False
+        return None
+
+

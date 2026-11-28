@@ -10,8 +10,8 @@ from .const import (
     DOMAIN,
     CONF_APP_ID, CONF_APP_SECRET, CONF_EMAIL, CONF_PASSWORD,
     CONF_SERVER, CONF_STATION_ID, CONF_DEVICE_SN,
-    CONF_RATED_POWER, CONF_REFRESH_INTERVAL,
-    DEFAULT_RATED_POWER, DEFAULT_REFRESH_INTERVAL, DEFAULT_SERVER, SERVERS,
+    CONF_REFRESH_INTERVAL,
+    DEFAULT_REFRESH_INTERVAL, DEFAULT_SERVER, SERVERS,
 )
 
 _SERVER_OPTIONS = [{"value": k, "label": k} for k in SERVERS]
@@ -24,7 +24,6 @@ CREDS_SCHEMA = vol.Schema({
     vol.Required(CONF_APP_SECRET): str,
     vol.Required(CONF_EMAIL):      str,
     vol.Required(CONF_PASSWORD):   str,
-    vol.Optional(CONF_RATED_POWER, default=DEFAULT_RATED_POWER): int,
     vol.Optional(CONF_REFRESH_INTERVAL, default=DEFAULT_REFRESH_INTERVAL):
         NumberSelector(NumberSelectorConfig(min=30, max=3600, step=30,
                                             mode=NumberSelectorMode.BOX)),
@@ -33,6 +32,10 @@ CREDS_SCHEMA = vol.Schema({
 
 class DeyeCloudConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     VERSION = 1
+
+    @staticmethod
+    def async_get_options_flow(config_entry):
+        return DeyeCloudOptionsFlow()
 
     def __init__(self):
         self._data: dict = {}
@@ -83,12 +86,28 @@ class DeyeCloudConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 if not devices:
                     errors["base"] = "no_devices"
                 else:
-                    self._data[CONF_STATION_ID] = station_id
-                    self._devices = devices
-                    if len(devices) == 1:
-                        self._data[CONF_DEVICE_SN] = devices[0]["sn"]
-                        return await self._create_entry(devices[0]["sn"])
-                    return await self.async_step_device()
+                    # Deye station/device lists include the logger as well as
+                    # the inverter. Only INVERTER devices are valid telemetry
+                    # targets; selecting a COLLECTOR causes /device/latest to
+                    # return an empty data list.
+                    typed_devices = [d for d in devices if d.get("device_type")]
+                    inverter_devices = [
+                        d for d in devices
+                        if d.get("device_type", "").upper() == "INVERTER"
+                    ]
+                    if typed_devices:
+                        devices = inverter_devices
+                    # Older API variants may omit deviceType. In that case,
+                    # retain their entries rather than blocking setup.
+                    if not devices:
+                        errors["base"] = "no_inverters"
+                    else:
+                        self._data[CONF_STATION_ID] = station_id
+                        self._devices = devices
+                        if len(devices) == 1:
+                            self._data[CONF_DEVICE_SN] = devices[0]["sn"]
+                            return await self._create_entry(devices[0]["sn"])
+                        return await self.async_step_device()
             except DeyeApiError:
                 errors["base"] = "cannot_connect"
 
@@ -128,3 +147,28 @@ class DeyeCloudConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             device_sn,
         )
         return self.async_create_entry(title=f"Deye — {station_name}", data=self._data)
+
+
+class DeyeCloudOptionsFlow(config_entries.OptionsFlow):
+    """Allow the inverter phase topology to be configured explicitly."""
+
+    async def async_step_init(self, user_input=None):
+        if user_input is not None:
+            return self.async_create_entry(title="", data=user_input)
+
+        current = self.config_entry.options.get(
+            "phase_type", self.config_entry.data.get("phase_type", "auto")
+        )
+        schema = vol.Schema({
+            vol.Required("phase_type", default=current): SelectSelector(
+                SelectSelectorConfig(
+                    options=[
+                        {"value": "auto", "label": "Automatic (use model information when available)"},
+                        {"value": "single_phase", "label": "Single-phase inverter"},
+                        {"value": "three_phase", "label": "Three-phase inverter"},
+                    ],
+                    mode=SelectSelectorMode.DROPDOWN,
+                )
+            )
+        })
+        return self.async_show_form(step_id="init", data_schema=schema)

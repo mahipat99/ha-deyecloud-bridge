@@ -1,179 +1,187 @@
 # ha-deyecloud-bridge
 
-Home Assistant integration for Deye solar inverters via the **Deye Cloud OpenAPI**.
+Home Assistant custom integration for monitoring Deye solar inverters through the **Deye Cloud OpenAPI**.
 
-Useful when the inverter's local TCP port (8899) is blocked by the LSW5 datalogger firmware
-(common on cloud-managed devices). All data is fetched from `eu1-developer.deyecloud.com`
-every 5 minutes.
+This integration is useful when local inverter communication is unavailable, for example when the datalogger firmware blocks the inverter's local TCP port.
+If you have a Bluetooth adapter or an ESPHome Bluetooth Proxy with **active connections enabled** within range of the inverter's logger, you can also monitor your inverter locally over BLE, without relying on the cloud.
 
----
+Check out [Deye-BLE](https://github.com/mahipat99/Deye-BLE/) for the local Bluetooth integration.
 
-## Two installation modes
+- **Integration:** Deye Cloud Inverter
+- **Current documented release:** `1.5.4`
+- **Polling interval:** Configurable; default is 5 minutes
+- **API:** Deye Cloud OpenAPI
+- **Data access:** Read-only telemetry
 
-### Option A — HACS custom integration (recommended)
+## Features
 
-Full UI config flow, one device with 16 sensors + a Work Mode selector. Automatic 5-minute polling.
+- Connects to Deye Cloud using developer API credentials.
+- Supports regional API endpoints, including the India API.
+- Discovers station devices and filters out logger/collector devices so they cannot be selected as inverters.
+- Automatically selects the inverter when only one eligible inverter is available.
+- Creates sensors dynamically from supported inverter telemetry.
+- Supports single-phase and three-phase inverter configurations.
+- Automatically detects phase configuration when the API provides enough information, with a manual configuration option.
+- Provides downloadable integration diagnostics for troubleshooting.
 
-**Install**
+## Installation (HACS)
 
-1. In HACS → **Custom repositories** → add `https://github.com/PetePeter/ha-deyecloud-bridge` (type: Integration).
-2. Install **Deye Cloud Inverter**.
-3. Restart Home Assistant.
-4. Settings → Devices & Services → **Add Integration** → search *Deye Cloud Inverter*.
-5. Fill in your credentials (see below) and device serial number.
-
-**Entities created (all under device "Deye Inverter")**
-
-| Entity | Description |
-|--------|-------------|
-| `sensor.deye_inverter_solar_power` | PV generation (W) |
-| `sensor.deye_inverter_house_load` | House consumption (W) |
-| `sensor.deye_inverter_grid_power` | Grid flow +import/−export (W) |
-| `sensor.deye_inverter_battery_power` | Battery flow +charge/−discharge (W) |
-| `sensor.deye_inverter_ups_power` | UPS/backup load (W) |
-| `sensor.deye_inverter_battery_soc` | Battery state of charge (%) |
-| `sensor.deye_inverter_battery_voltage` | Battery voltage (V) |
-| `sensor.deye_inverter_battery_temperature` | Battery temperature (°C) |
-| `sensor.deye_inverter_inverter_temperature` | Inverter temperature (°C) |
-| `sensor.deye_inverter_solar_today` | Daily PV production (kWh) |
-| `sensor.deye_inverter_consumption_today` | Daily consumption (kWh) |
-| `sensor.deye_inverter_solar_total` | Lifetime PV production (kWh) |
-| `sensor.deye_inverter_grid_import_total` | Lifetime grid import (kWh) |
-| `sensor.deye_inverter_grid_export_total` | Lifetime grid export (kWh) |
-| `sensor.deye_inverter_battery_charge_total` | Lifetime battery charge (kWh) |
-| `sensor.deye_inverter_battery_discharge_total` | Lifetime battery discharge (kWh) |
-| `select.deye_inverter_work_mode` | Work mode: *Zero Export to CT* / *Zero Export to Load* / *Selling First* |
-
----
-
-### Option B — Plain Python + YAML package (no HACS)
-
-Drop two files into your HA config and you're done.
-
-**Install**
-
-1. Copy `deye_bridge.py` to `/config/deye_bridge.py`.
-2. Create `/config/config.yaml` from `config.example.yaml` and fill in your credentials.
-3. Copy `deye_battery.yaml` to `/config/packages/deye_battery.yaml`.
-4. Enable packages in `configuration.yaml` (if not already):
-   ```yaml
-   homeassistant:
-     packages: !include_dir_named packages
-   ```
+1. In HACS, open **Integrations**.
+2. Open the three-dot menu and select **Custom repositories**.
+3. Add `https://github.com/mahipat99/ha-deyecloud-bridge` and select **Integration**.
+4. Install **Deye Cloud Inverter**.
 5. Restart Home Assistant.
+6. Go to **Settings → Devices & Services → Add Integration**.
+7. Search for **Deye Cloud Inverter** and complete the configuration.
 
-**Sensors created** (same 16 metrics, prefixed `deye_`):
-`sensor.deye_solar_power`, `sensor.deye_battery_soc`, `sensor.deye_grid_power`, etc.
+If updating manually, replace the existing `custom_components/deyecloud` directory with the version from the release, then restart Home Assistant.
 
-**Work mode automation** included: switches to *Selling First* at 18:00, back to *Zero Export to CT* at 21:00 daily. Override manually via `input_select.deye_work_mode`.
+## Configuration
 
----
+The integration asks for the Deye Cloud API credentials and the station/inverter details required by the account.
 
-## Getting API credentials
+### API region
 
-You need a **Deye Cloud Developer** account. This is separate from the regular Deye app account, but uses the same email.
+Select the region associated with the Deye Cloud account. The region determines the API base URL.
 
-### Step-by-step
+| Region | API base URL |
+|---|---|
+| India | `https://india-developer.deyecloud.com/v1.0` |
+| Europe | `https://eu1-developer.deyecloud.com/v1.0` |
+| Americas | `https://us1-developer.deyecloud.com/v1.0` |
 
-1. **Create a Deye Cloud account** (if you don't have one) — download the Deye app or sign up at [deye.com](https://www.deye.com). Your inverter must already be claimed to a station in the app.
+**India is the default region in the current integration.** If the account was created in another region, select the matching region.
 
-2. **Register as a developer** at [developer.deyecloud.com/app](https://developer.deyecloud.com/app):
-   - Sign in with your existing Deye Cloud email + password
-   - Click **Create Application**
-   - Fill in a name (e.g. "Home Assistant") and description
-   - Note the generated **App ID** and **App Secret**
+### Getting API credentials
 
-3. **Find your Device Serial Number** — in the Deye app: Me → Device Management → select your inverter → the numeric serial shown in details (not the logger SN on the label).
+You need a **Deye Cloud Developer** account. This is separate from the regular Deye app login, although it uses the same Deye Cloud account.
 
-4. **Choose the right API region:**
+1. Make sure the inverter is already claimed and visible in a station in the Deye Cloud app.
+2. Sign in to the developer portal for the account's region.
+   - India: `https://india-developer.deyecloud.com/app`
+   - Other regions: use the corresponding regional developer portal.
+3. Create an application.
+4. Copy the generated **App ID** and **App Secret** into the integration.
+5. Select the correct station and inverter when prompted.
 
-   | Region | Base URL |
-   |--------|----------|
-   | Europe / Australia | `https://eu1-developer.deyecloud.com/v1.0` |
-   | Americas | `https://us1-developer.deyecloud.com/v1.0` |
-   | Asia Pacific | `https://apc1-developer.deyecloud.com/v1.0` |
+Use the inverter's device serial number, not the logger/datalogger serial number printed on the logger label.
 
-   Use the region matching where your Deye Cloud account was created (check which server the Deye app connects to if unsure).
+Keep the App Secret, account password, and device serial numbers private. Do not include credentials or unredacted serial numbers in public issue reports.
 
----
+## Sensors
 
-## Bridge script commands
+The integration exposes supported telemetry reported by the selected inverter. The exact entities depend on the inverter model, available telemetry, and phase configuration.
 
-```
-python3 deye_bridge.py read            # JSON of all inverter metrics + work_mode + max_sell_power
-python3 deye_bridge.py set MODE        # Switch work mode (see below)
-python3 deye_bridge.py set_power WATTS # Set MAX_SELL_POWER via /order/sys/power/update
-python3 deye_bridge.py keys            # Dump all raw telemetry key names from /device/latest
-```
+| Sensor | Description |
+|---|---|
+| PV voltage | DC voltage for each available PV input |
+| PV current | DC current for each available PV input |
+| PV power | DC power for each available PV input |
+| AC voltage | AC output voltage for the applicable phase |
+| AC current | AC output current for the applicable phase |
+| AC frequency | AC output frequency |
+| AC output power | Total active AC output power |
+| Daily solar generation | Energy generated today |
+| Lifetime solar generation | Cumulative solar energy generation |
+| Inverter temperature | Valid inverter temperature telemetry |
+| Grid Connected | Binary indication derived from the inverter's grid status |
+| Last Successful Update | Time of the last successful telemetry update |
 
-`read` makes two API calls per poll: `/device/latest` (telemetry) and `/config/system` (work mode + max sell power). `/device/latest` is telemetry-only and does not report control strategy state.
+Sensors are created only when the integration supports the corresponding telemetry. Missing values are not intentionally represented as fabricated zero readings.
 
-`set_power` uses `POST /order/sys/power/update` with `powerType: MAX_SELL_POWER`. It does **not** touch TOU settings.
+### Sensors intentionally not provided
+
+Some values returned by Deye Cloud are not reliable indicators of household energy flow for every installation. In particular, the integration does not present the following as household measurements:
+
+- House/load consumption
+- Main-meter grid import
+- Main-meter grid export
+- Derived grid power or energy totals based on ambiguous inverter telemetry
+
+These values require suitable meter/CT measurements and cannot safely be inferred from the inverter's aggregate telemetry alone.
+
+Unsupported battery and inverter configuration controls are not exposed. The integration is intended for monitoring, not remote inverter configuration.
+
+## Phase configuration
+
+Open the integration's **Configure** screen to select the phase mode:
+
+- **Automatic:** Uses inverter model metadata when available. If the API does not provide usable model information, it can infer the phase type from AC voltage telemetry.
+- **Single-phase:** Keeps the L1 voltage/current sensors and removes secondary-phase and line-to-line voltage entities.
+- **Three-phase:** Keeps the available phase and line-to-line voltage sensors.
+
+For automatic detection from telemetry, the integration uses these patterns:
+
+- L1 voltage at or above approximately 50 V, with L2 and L3 below approximately 5 V: single-phase.
+- L1, L2, and L3 all at or above approximately 50 V: three-phase.
+- Offline or ambiguous readings: remain undetermined rather than guessing.
+
+If the inverter is offline during initial setup or the readings are inconclusive, choose the phase mode manually. Home Assistant may retain previous entity-registry choices, so the integration also cleans up obsolete phase-specific entities when applying single-phase configuration.
+
+## India API notes and limitations
+
+The India API has been tested against a live inverter account. API capabilities can differ by region, inverter model, and device type.
+
+Verified behavior for the tested India account:
+
+- Station and station-device discovery work.
+- `POST /device/latest` returns inverter telemetry.
+- The inverter is identified as an `INVERTER`.
+- The logger/collector is a separate device and must not be selected as the inverter.
+- The collector's telemetry list can be empty; requesting its measure points can return `2104005` (device not supported).
+- Some configuration endpoints, including `/config/system`, `/config/battery`, and `/config/tou`, returned `2106001` (config point not supported) for the tested inverter/account.
+
+The integration therefore focuses on supported inverter telemetry and does not expose configuration controls that the tested India API does not support.
+
+### Telemetry interpretation
+
+Some model/API combinations report values that should not be treated as meaningful measurements:
+
+- `InverterOutputPowerL1/L2/L3` may report zero while `TotalActiveACOutputPower` reports the actual AC output. The integration uses the aggregate active AC output power.
+- `TotalConsumptionPower` and `TotalConsumption` may be zero and do not necessarily represent household consumption.
+- `EnvironmentTemperature` and `HeatSinkTemperature` may return `-100`, which is an invalid/sentinel value rather than a real temperature.
+- For a single-phase inverter, secondary-phase and line-to-line readings may be zero or duplicate the L1 voltage.
+
+Do not use these unsupported or ambiguous values for energy accounting.
+
+## diagnostics and troubleshooting
+
+the integration provides downloadable diagnostics from the home assistant integration page. diagnostics can help identify api responses, available telemetry keys, configuration, and setup problems.
+
+before sharing diagnostics publicly:
+
+- redact app id, app secret, email, password, station identifiers, and inverter/logger serial numbers.
+- do not edit raw capture or diagnostic data unless asked; edited data can remove information needed for debugging.
+- keep the home assistant and integration version information when reporting an issue.
+
+### common checks
+
+1. confirm the selected api region matches the deye cloud account.
+2. confirm the inverter is online and visible in the deye cloud app.
+3. confirm the selected device is the inverter, not the logger/collector.
+4. check that the latest telemetry update succeeds.
+5. if phase detection is inconclusive, use the manual phase option.
+6. check **settings → system → logs** for the complete traceback if the integration configuration screen fails to load.
+
+when reporting an issue, include the integration version, home assistant version, a description of the problem, and redacted diagnostics.
 
 ## API reference
 
-Full Swagger/OpenAPI spec is saved locally at [`openapi.json`](./openapi.json) — fetched from `https://eu1-developer.deyecloud.com/v2/api-docs`.
+The integration uses the Deye Cloud OpenAPI. The regional Swagger document is available from the relevant developer API host. For India:
+
+- API base: `https://india-developer.deyecloud.com/v1.0`
+- Swagger: `https://india-developer.deyecloud.com/v2/api-docs`
+
+### Relevant API endpoints
+
+| Purpose | Endpoint | Notes |
+|---|---|---|
+| Station summary | `POST /station/latest` | Used for station information |
+| Station devices | `POST /station/device` | Used to discover station devices |
+| Latest inverter telemetry | `POST /device/latest` | Main source of current inverter measurements |
+| Device history | `POST /device/history` | API capability; availability and behavior may vary by region/device |
+
+Other endpoints may appear in the Swagger specification but are not necessarily supported for every region or inverter. Their presence in Swagger does not guarantee that they work for a particular device/account.
 
 ---
 
-## Work mode API notes
-
-Work mode changes are sent through the dedicated `/order/sys/workMode/update` endpoint using
-only `deviceSn` and `workMode`, so the integration does not overwrite existing solar-sell or
-time-of-use settings that were configured elsewhere.
-
-Valid work modes: `ZERO_EXPORT_TO_CT`, `ZERO_EXPORT_TO_LOAD`, `SELLING_FIRST`
-
-## API surfaces discovered
-
-These are the Deye Cloud API surfaces we have actually verified or extracted from Deye's own docs bundle:
-
-| Purpose | Endpoint | Status |
-|--------|----------|--------|
-| Inverter telemetry | `POST /device/latest` | Verified live. Returns a flat key-value list of inverter-reported measurements. |
-| Station summary | `POST /station/latest` | Verified live. |
-| Station devices | `POST /station/device` | Verified live. |
-| Device history | `POST /device/history` | Documented and used as normal telemetry/history path. |
-| Read battery config | `POST /config/battery` | Present in Swagger spec. |
-| Read system config | `POST /config/system` | Present in Swagger spec. |
-| Read TOU config | `POST /config/tou` | Verified live with body `{"deviceSn":"..."}`. Returns `touAction` + 6 TOU slots. |
-| Work mode write | `POST /order/sys/workMode/update` | Verified live. Accepts `deviceSn` + `workMode`. |
-| Legacy combined work-mode write | `POST /strategy/dynamicControl` | Verified live earlier, but broader than necessary for mode-only changes. |
-| TOU write | `POST /order/sys/tou/update` | Extracted from Deye's Quick Start bundle. |
-| Battery charge mode control | `POST /order/battery/modeControl` | Present in Swagger spec. Controls `GRID_CHARGE` / `GEN_CHARGE`. |
-| Battery parameter update | `POST /order/battery/parameter/update` | Present in Swagger spec. |
-| Grid peak shaving control | `POST /order/gridPeakShaving/control` | Present in Swagger spec. |
-| Command status | `GET /order/{orderId}` | Extracted from Deye's Quick Start bundle. |
-
-### Important notes
-
-- `/device/latest` is telemetry only. It does **not** return current TOU, solar-sell, or work-mode strategy state.
-- `/config/tou` is the public read endpoint for saved TOU configuration. In live testing, `{"deviceSn":"YOUR_DEVICE_SN"}` returned `touAction` and the 6 saved slots.
-- Older examples often bundled `solarSellAction`, `touAction`, `touDays`, and six `timeUseSettingItems` into `/strategy/dynamicControl`.
-- The integration now uses the dedicated `/order/sys/workMode/update` endpoint for mode-only changes instead of the broader dynamic-control endpoint.
-- A public TOU read endpoint exists, but a public full-strategy read endpoint for the combined current work-mode / solar-sell payload still has not been confirmed.
-- Likely read-style candidates under `/strategy/...` and `/order/sys/tou/...` were probed and returned `404`, which is why `/config/tou` matters so much here.
-
-### Example: read TOU configuration
-
-```json
-{
-  "deviceSn": "YOUR_DEVICE_SN"
-}
-```
-
-Live response shape:
-
-```json
-{
-  "touAction": "on",
-  "timeUseSettingItems": [
-    {"power":15000,"voltage":49,"time":"0000","enableGridCharge":false,"enableGeneration":false,"soc":10},
-    {"power":15000,"voltage":49,"time":"1100","enableGridCharge":false,"enableGeneration":false,"soc":100},
-    {"power":15000,"voltage":49,"time":"1400","enableGridCharge":false,"enableGeneration":false,"soc":10},
-    {"power":15000,"voltage":49,"time":"2320","enableGridCharge":false,"enableGeneration":false,"soc":10},
-    {"power":15000,"voltage":49,"time":"0000","enableGridCharge":false,"enableGeneration":false,"soc":10},
-    {"power":15000,"voltage":49,"time":"0000","enableGridCharge":false,"enableGeneration":false,"soc":10}
-  ]
-}
-```

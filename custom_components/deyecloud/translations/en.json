@@ -1,4 +1,15 @@
 {
+  "options": {
+    "step": {
+      "init": {
+        "title": "Inverter phase configuration",
+        "description": "Choose the inverter topology. Automatic mode uses model information when available and does not infer phase count from zero readings.",
+        "data": {
+          "phase_type": "Phase configuration"
+        }
+      }
+    }
+  },
   "config": {
     "step": {
       "user": {
@@ -10,7 +21,6 @@
           "app_secret": "App Secret",
           "email": "Account Email",
           "password": "Account Password",
-          "rated_power": "Inverter Rated Power (W)",
           "refresh_interval": "Refresh Interval (seconds)"
         }
       },
@@ -23,7 +33,7 @@
       },
       "device": {
         "title": "Select Inverter",
-        "description": "Multiple inverters found on this station. Choose one.",
+        "description": "Choose the inverter. Data loggers are filtered out automatically.",
         "data": {
           "device_sn": "Inverter"
         }
@@ -32,7 +42,8 @@
     "error": {
       "cannot_connect": "Cannot connect — check credentials and region.",
       "no_stations": "No stations found on this account.",
-      "no_devices": "No inverters found on the selected station.",
+      "no_devices": "No devices found on the selected station.",
+      "no_inverters": "No inverter was found on the selected station. The listed devices may be data loggers only.",
       "unknown": "Unexpected error."
     },
     "abort": {

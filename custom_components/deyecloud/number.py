@@ -8,7 +8,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .api import DeyeApiError
-from .const import DOMAIN, CONF_DEVICE_SN, CONF_RATED_POWER, DEFAULT_RATED_POWER
+from .const import DOMAIN, CONF_DEVICE_SN, DEFAULT_RATED_POWER
 from .coordinator import DeyeCoordinator
 
 _LOGGER = logging.getLogger(__name__)
@@ -32,12 +32,15 @@ async def async_setup_entry(
 ) -> None:
     coordinator: DeyeCoordinator = hass.data[DOMAIN][entry.entry_id]
     sn = entry.data[CONF_DEVICE_SN]
-    rated = entry.data.get(CONF_RATED_POWER, DEFAULT_RATED_POWER)
-    async_add_entities([
-        DeyeMaxSellPower(coordinator, entry, sn, rated),
-        DeyeChargeSoc(coordinator, entry, sn, "charge_soc",    "Charge Target SOC",  "mdi:battery-arrow-up",   10, 100),
-        DeyeChargeSoc(coordinator, entry, sn, "discharge_soc", "Discharge Floor SOC","mdi:battery-arrow-down",  5,  50),
-    ])
+    entities = [DeyeMaxSellPower(coordinator, entry, sn)]
+    raw = (coordinator.data or {}).get("raw_data", {})
+    # Battery-specific controls should not appear on string inverters.
+    if any(key in raw for key in ("SOC", "BatteryPower", "BatteryVoltage")):
+        entities.extend([
+            DeyeChargeSoc(coordinator, entry, sn, "charge_soc", "Charge Target SOC", "mdi:battery-arrow-up", 10, 100),
+            DeyeChargeSoc(coordinator, entry, sn, "discharge_soc", "Discharge Floor SOC", "mdi:battery-arrow-down", 5, 50),
+        ])
+    async_add_entities(entities)
 
 
 class DeyeMaxSellPower(CoordinatorEntity, NumberEntity):
@@ -50,11 +53,15 @@ class DeyeMaxSellPower(CoordinatorEntity, NumberEntity):
     _attr_mode = NumberMode.BOX
     _attr_device_class = NumberDeviceClass.POWER
 
-    def __init__(self, coordinator, entry, sn, rated_power):
+    def __init__(self, coordinator, entry, sn):
         super().__init__(coordinator)
-        self._attr_unique_id       = f"{sn}_max_sell_power"
-        self._attr_native_max_value = float(rated_power)
-        self._attr_device_info     = _device_info(sn)
+        self._attr_unique_id = f"{sn}_max_sell_power"
+        self._attr_device_info = _device_info(sn)
+
+    @property
+    def native_max_value(self) -> float:
+        rated = (self.coordinator.data or {}).get("rated_power")
+        return float(rated or DEFAULT_RATED_POWER)
 
     @property
     def native_value(self) -> float | None:

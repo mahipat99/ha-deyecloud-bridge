@@ -37,10 +37,21 @@ class DeyeCloudClient:
             method="POST",
         )
         try:
-            with request.urlopen(req, timeout=15) as r:
-                return json.loads(r.read().decode())
-        except error.URLError as e:
-            raise DeyeApiError(f"Network error: {e}") from e
+            with request.urlopen(req, timeout=20) as response:
+                body = response.read().decode("utf-8")
+        except error.HTTPError as err:
+            # Do not include response bodies: some services echo request details.
+            raise DeyeApiError(f"HTTP error {err.code} while contacting Deye Cloud") from err
+        except (error.URLError, TimeoutError, OSError, UnicodeDecodeError) as err:
+            raise DeyeApiError("Network error or invalid text response from Deye Cloud") from err
+
+        try:
+            payload = json.loads(body)
+        except (json.JSONDecodeError, UnicodeDecodeError) as err:
+            raise DeyeApiError("Deye Cloud returned an invalid JSON response") from err
+        if not isinstance(payload, dict):
+            raise DeyeApiError("Deye Cloud returned an unexpected response format")
+        return payload
 
     # ── Auth ──────────────────────────────────────────────────────────────────
 
@@ -83,60 +94,93 @@ class DeyeCloudClient:
                    or resp.get("deviceList")
                    or [])
         return [
-            {"sn":   d.get("deviceSn") or d.get("sn", ""),
-             "name": d.get("deviceName") or d.get("name") or d.get("deviceSn", "")}
+            {
+                "sn": d.get("deviceSn") or d.get("sn", ""),
+                "name": d.get("deviceName") or d.get("name") or d.get("deviceSn", ""),
+                # Keep the device type: station/device discovery can include
+                # both the data logger (COLLECTOR) and the actual INVERTER.
+                "device_type": (d.get("deviceType") or d.get("deviceTypeName") or "").upper(),
+                "product_id": d.get("productId"),
+                "device_id": d.get("deviceId"),
+                "connect_status": d.get("connectStatus"),
+            }
             for d in devices
+            if (d.get("deviceSn") or d.get("sn"))
         ]
 
     # ── Read ──────────────────────────────────────────────────────────────────
 
     def read(self) -> dict:
-        """Telemetry only (/device/latest) — polled every cycle."""
+        """Read the inverter's latest telemetry and preserve the complete API payload."""
         resp = self._post("/device/latest", {"deviceList": [self.device_sn]})
         if not resp.get("success"):
             raise DeyeApiError(f"Read failed: {resp.get('msg')}")
 
-        raw = {
-            d["key"]: d["value"]
-            for d in resp["deviceDataList"][0]["dataList"]
-            if d.get("key")
-        }
+        devices = resp.get("deviceDataList") or []
+        # Never fall back to the first returned device: that can silently bind
+        # telemetry from a logger or a different inverter to this config entry.
+        device = next(
+            (item for item in devices if str(item.get("deviceSn", "")) == str(self.device_sn)),
+            None,
+        )
+        if device is None:
+            raise DeyeApiError(
+                "The API returned no telemetry for the selected inverter. "
+                "Confirm that the selected serial number is an INVERTER, not its data logger."
+            )
 
-        def f(*keys, default=0.0):
-            # Models name some values differently: the first key present wins.
-            key = next((k for k in keys if k in raw), None)
-            try:
-                return float(raw[key]) if key else float(default)
-            except (ValueError, TypeError):
-                return float(default)
+        data_list = device.get("dataList") or []
+        if not isinstance(data_list, list) or not data_list:
+            raise DeyeApiError("The selected inverter returned no measurement points")
+        raw = {item["key"]: item.get("value") for item in data_list if isinstance(item, dict) and item.get("key")}
+        if not raw:
+            raise DeyeApiError("The selected inverter returned no usable measurement points")
+        units = {item["key"]: item.get("unit") for item in data_list if item.get("key")}
 
-        # Single-phase LP1 hybrids report TotalSolarPower as 0, use L1L2 keys
-        # and Cumulative* grid counters instead of TotalEnergyBuy/Sell.
+        # RatedPower is a telemetry point, so it is the authoritative limit for
+        # the Max Sell Power control and TOU slot power. Keep the old fallback
+        # only for models whose API does not publish it.
+        try:
+            if raw.get("RatedPower") not in (None, ""):
+                self._rated_power = int(float(raw["RatedPower"]))
+        except (TypeError, ValueError):
+            pass
+
         result = {
-            "solar_power":             f("TotalDCInputPower", "TotalSolarPower"),
-            "house_load":              f("TotalConsumptionPower"),
-            "grid_power":              f("TotalGridPower"),
-            "battery_power":           f("BatteryPower"),
-            "ups_power":               f("UPSLoadPower"),
-            "battery_soc":             f("SOC"),
-            "battery_voltage":         f("BatteryVoltage"),
-            "battery_temp":            f("Temperature- Battery", "BMSTemperature"),
-            "inverter_temp":           f("AC Temperature"),
-            "daily_solar":             f("DailyActiveProduction", "PVDailyPowerGenerationActive"),
-            "daily_consumption":       f("DailyConsumption"),
-            "total_solar":             f("TotalActiveProduction", "PVCumulativePowerGenerationActive"),
-            "total_grid_import":       f("CumulativeEnergyPurchased", "TotalEnergyBuy"),
-            "total_grid_export":       f("CumulativeGridFeedIn", "TotalEnergySell"),
-            "total_battery_charge":    f("TotalChargeEnergy"),
-            "total_battery_discharge": f("TotalDischargeEnergy"),
-            "grid_voltage_l1":         f("GridVoltageL1L2", "GridVoltageL1"),
-            "grid_voltage_l2":         f("GridVoltageL2"),
-            "grid_voltage_l3":         f("GridVoltageL3"),
-            "grid_frequency":          f("GridFrequency"),
-            "inverter_power_l1":       f("InverterOutputPowerL1L2", "InverterOutputPowerL1"),
-            "inverter_power_l2":       f("InverterOutputPowerL2"),
-            "inverter_power_l3":       f("InverterOutputPowerL3"),
+            "raw_data": raw,
+            "raw_units": units,
+            "measure_points": list(raw),
+            "device_type": device.get("deviceType"),
+            "product_id": device.get("productId"),
+            "collection_time": device.get("collectionTime"),
+            "rated_power": self._rated_power if "RatedPower" in raw else None,
+            "api_code": resp.get("code"),
+            "api_message": resp.get("msg"),
+            "api_request_id": resp.get("requestId"),
         }
+
+        # Backward-compatible normalized fields are added only when the source
+        # measurement exists. Missing battery/grid points must never become fake 0s.
+        aliases = {
+            "house_load": "TotalConsumptionPower",
+            "grid_power": "TotalGridPower",
+            "daily_solar": "DailyActiveProduction",
+            "total_solar": "TotalActiveProduction",
+            "total_grid_import": "TotalEnergyPurchased",
+            "total_grid_export": "TotalGridFeedIn",
+            "inverter_temp": "DCACTemperature",
+            "ac_output_power": "TotalActiveACOutputPower",
+            "ac_output_frequency": "ACOutputFrequencyR",
+            "grid_status": "GridStatus",
+        }
+        for normalized, source in aliases.items():
+            if source in raw:
+                value = raw[source]
+                try:
+                    value = float(value)
+                except (TypeError, ValueError):
+                    pass
+                result[normalized] = value
 
         return result
 
